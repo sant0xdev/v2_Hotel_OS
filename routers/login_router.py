@@ -1,44 +1,42 @@
 import sqlite3
 from routers import login
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
-
-conn = sqlite3.connect('hotel.db')
-conn = sqlite3.connect('hotel.db', check_same_thread=False)
-cursor = conn.cursor()
 
 router = APIRouter()
 
 class User(BaseModel):
     username: str
     password: str
-    role: str
+    role: str 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str|None = None
+    password: str|None = None
+    token: str
 
 class ChangePasswordRequest(BaseModel):
-    username: str
-    old_password: str
+    username: str|None = None
+    old_password: str|None = None
     new_password: str
 
-@router.get("/users")
-def get_users():
-    cursor.execute("SELECT * FROM users")
-    users = cursor.fetchall()
-    return {"users": users}
 
 @router.get("/users/{username}")
 def get_user(username: str):
-    cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
-    user = cursor.fetchone()
-    if user:
-        return {"user": user}
-    else:
-        raise HTTPException(status_code=404, detail="User not found")
+    users = sqlite3.connect('data/hotel.db')
+    cursor = users.cursor()
+    try:
+        cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
+        user = cursor.fetchone()
+        if user:
+            return {"user": user}
+        else:
+            raise HTTPException(status_code=404, detail="User not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"An error occurred: {e}")
+    finally:
+        users.close()
       
-
 # creates a new user in the database
 @router.post("/users")
 def create_user(user: User):
@@ -52,11 +50,14 @@ def create_user(user: User):
 
 # logs in a user
 @router.post("/login")
-def login_route(loginRequest: LoginRequest):
-    if login.login(loginRequest.username, loginRequest.password):
+def login(loginrequest: LoginRequest):
+    if loginrequest.token and login.verify_login(loginrequest.token):
         return {"message": "Login successful"}
-    else:
-        return {"message": "Invalid username or password"}
+    elif login.password_checker(loginrequest.username, loginrequest.password):
+        token = login.generate_secure_token_with_expiry(loginrequest.username)
+        response = Response()
+        login.save_session(response, token) # saves the token in the user's browser as a cookie
+        return {"message": "Login successful", "token": token} # showing the token to the user so that they can use it for subsequent requests
 
 # changes a user's password
 @router.post("/change_password")
@@ -70,25 +71,11 @@ def change_password_route(password_reset: ChangePasswordRequest):
 @router.delete("/delete_user")
 def delete_user_route(LoginRequest: LoginRequest):
     if login.delete(LoginRequest.username, LoginRequest.password):
+        login.delete_session(LoginRequest.token) # deletes the token from the user's browser as a cookie
         return {"message": "User deleted successfully"}
     else:
         raise HTTPException(status_code=400, detail="Invalid username or password")
 
-
-# gets all users from the database
-@router.get("/users")
-def get_users():
-    cursor.execute("SELECT username FROM users")
-    users = cursor.fetchall() # what does fetchall() return?
-    #It returns a list of tuples, where each tuple represents a row in the result set. Each tuple contains the values of the columns for that row. In this case, since we are selecting only the username column, each tuple will contain a single value (the username).
-    # users = [user[0] for user in users] # extract the usernames from the tuples
-    return {"users": users}
-
-@router.get("/users/count")
-def get_user_count():
-    cursor.execute("SELECT COUNT(*) FROM users")
-    count = cursor.fetchone()[0]
-    return {"user_count": count}
 
 
 
